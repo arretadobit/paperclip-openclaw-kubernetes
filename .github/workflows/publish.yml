@@ -1,0 +1,31 @@
+name: publish
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+  id-token: write   # npm trusted publishing (OIDC), sem token
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - run: npm install -g npm@latest
+      - name: tag = versão do package.json
+        run: test "v$(node -p 'require("./package.json").version')" = "${GITHUB_REF_NAME}"
+      - run: node --check index.js && node --check k8s.js && node --check dist/worker.js && node --check dist/manifest.js
+      - name: publish (pula se a versão já existe no npm)
+        run: |
+          NAME=$(node -p 'require("./package.json").name'); VER=$(node -p 'require("./package.json").version')
+          set -o pipefail
+          if npm view "$NAME@$VER" version >/dev/null 2>&1; then echo "$NAME@$VER já publicado"; exit 0; fi
+          npm publish --provenance 2>&1 | tee publish.log || {
+            grep -q "cannot publish over the previously published" publish.log && { echo "$NAME@$VER já publicado"; exit 0; }
+            exit 1; }
+        env:
+          # vazio = trusted publishing (OIDC). Só para a 1ª publicação: secret NPM_TOKEN (token granular), apagar depois.
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
