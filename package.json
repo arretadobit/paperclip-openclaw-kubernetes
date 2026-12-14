@@ -1,0 +1,49 @@
+{
+  "name": "@arretadobit/paperclip-openclaw-kubernetes",
+  "version": "0.2.0",
+  "description": "Run OpenClaw in Kubernetes, one persistent pod per Paperclip agent: adapter + lifecycle plugin.",
+  "type": "module",
+  "license": "MIT",
+  "homepage": "https://arretadobit.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/arretadobit/paperclip-openclaw-kubernetes.git"
+  },
+  "bugs": {
+    "url": "https://github.com/arretadobit/paperclip-openclaw-kubernetes/issues"
+  },
+  "keywords": [
+    "paperclip",
+    "paperclip-plugin",
+    "openclaw",
+    "kubernetes",
+    "k3s"
+  ],
+  "exports": {
+    ".": "./index.js"
+  },
+  "paperclipPlugin": {
+    "manifest": "./dist/manifest.js",
+    "worker": "./dist/worker.js",
+    "ui": "./dist/ui/"
+  },
+  "files": [
+    "index.js",
+    "oc-pod-files.js",
+    "k8s.js",
+    "dist/",
+    "k8s/",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@paperclipai/adapter-openclaw-gateway": "^2026.1207.0",
+    "@paperclipai/plugin-sdk": "^2026.1207.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

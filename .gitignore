@@ -1,0 +1,6 @@
+node_modules/
+*.bak*
+*.v[0-9]*
+kubeconfig*
+*.tgz
+package-lock.json
