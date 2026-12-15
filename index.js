@@ -6,11 +6,12 @@
 import { execute as gatewayExecute } from "@paperclipai/adapter-openclaw-gateway/server";
 import {
   NAMESPACE, TOKEN_DIR, paperclipUrl, str, kubectl, resourceName, readSecretField, nodePort,
-  waitHealthy, exists, currentModel, setModel, podExec, approveDevice, deviceIdFromPem, MODELS,
+  waitHealthy, exists, currentModel, setModel, podExec, approveDevice, deviceIdFromPem, MODELS, labelsFor, selectorFor,
 } from "./k8s.js";
+import { applyEgress } from "./egress.js";
 import {
   FILES, BOOTSTRAP, DAILY_DIR, WORKSPACE, OC_HOME, SKILL_DIRS, WRITE_IF_CHANGED, readFile, withManagedBlock,
-  historyCommit, listPodSkills, snapshot, BLOCK_BEGIN,
+  historyCommit, listPodSkills, snapshot, BLOCK_BEGIN, syncFiles,
 } from "./oc-pod-files.js";
 
 export const type = "openclaw_kubernetes";
@@ -23,6 +24,7 @@ O plugin "OpenClaw Kubernetes" cria o pod ao finalizar o setup do agente, para a
 religa ao retomar e remove ao terminar. A chave do modelo fica nas configurações do plugin.
 Campos: model (opcional; padrão do plugin), sessionKeyStrategy, timeoutSec, instructions (prompt extra por execução),
 soul (SOUL.md), agentsRules (bloco no fim do AGENTS.md), identity (IDENTITY.md), userSeed (USER.md inicial),
+egressMode (open | allowlist | blocked) e egressAllow (um host por linha) para a saída à internet,
 reportChanges (avisar quando o OpenClaw mudar memória, perfil ou skills).
 Histórico: a cada execução o workspace (SOUL/AGENTS/IDENTITY/USER/MEMORY, memory/ e skills/) é versionado em git
 dentro do pod (${OC_HOME}/.paperclip-history) e aparece na aba "OpenClaw" do agente.`;
@@ -39,6 +41,8 @@ async function resolveTarget(ctx, log) {
     await setModel(name, wanted);
     await kubectl(["rollout", "status", `statefulset/${name}`, "--timeout=300s"]);
   }
+  // Saída para a internet do jeito que está no dashboard (pode reiniciar o pod se o modo mudou).
+  await applyEgress({ name, labels: labelsFor(ctx.agent.id, ctx.agent.companyId), selector: selectorFor(ctx.agent.id), config, log });
   const port = await nodePort(name);
   const token = await readSecretField(name, "OPENCLAW_GATEWAY_TOKEN");
   const pem = await readSecretField(name, "DEVICE_PRIVATE_KEY_PEM");
@@ -75,40 +79,6 @@ function gatewayConfig(config, target, tokenFile, runId) {
     timeoutSec,
     payloadTemplate: { message: instructions(config, tokenFile, runId) },
   };
-}
-
-function withNewline(text) { return text.endsWith("\n") ? text : `${text}\n`; }
-
-// Campos do dashboard -> arquivos do workspace. Campo vazio = não mexe no arquivo do pod.
-async function syncFiles(name, config, log) {
-  const soul = str(config.soul);
-  if (soul && (await podExec(name, WRITE_IF_CHANGED(FILES.soul), withNewline(soul))).includes("changed")) {
-    await log("[openclaw-kubernetes] SOUL.md atualizado a partir do dashboard\n");
-  }
-  const identity = str(config.identity);
-  if (identity && (await podExec(name, WRITE_IF_CHANGED(FILES.identity), withNewline(identity))).includes("changed")) {
-    await log("[openclaw-kubernetes] IDENTITY.md atualizado a partir do dashboard\n");
-  }
-  const rules = str(config.agentsRules);
-  const agents = await readFile(name, FILES.agents);
-  if (rules || agents.includes(BLOCK_BEGIN)) {
-    const next = withManagedBlock(agents, rules);
-    if (next && (await podExec(name, WRITE_IF_CHANGED(FILES.agents), next)).includes("changed")) {
-      await log(`[openclaw-kubernetes] AGENTS.md: bloco do Paperclip ${rules ? "atualizado" : "removido"}\n`);
-    }
-  }
-  const seed = str(config.userSeed);
-  if (seed) {
-    // Uma vez só: depois o próprio OpenClaw mantém o USER.md. A marca fica fora do histórico (.paperclip/).
-    const out = await podExec(name, `set -e; M='${WORKSPACE}/.paperclip/user-seeded'; if [ -f "$M" ]; then cat > /dev/null; exit 0; fi
-mkdir -p "$(dirname "$M")"; cat > '${FILES.user}.paperclip-tmp'; mv -f '${FILES.user}.paperclip-tmp' '${FILES.user}'; date -u > "$M"; echo seeded`, withNewline(seed));
-    if (out.includes("seeded")) await log("[openclaw-kubernetes] USER.md inicial gravado (a partir de agora o OpenClaw mantém)\n");
-  }
-  // BOOTSTRAP.md é o ritual do primeiro contato (pergunta nome e avatar ao usuário). Num agente de tarefas
-  // ele nunca termina e é injetado em toda sessão: removemos (é o que o próprio ritual faz ao concluir).
-  if ((await podExec(name, `if [ -f '${BOOTSTRAP}' ]; then rm -f '${BOOTSTRAP}'; echo removed; fi`)).includes("removed")) {
-    await log("[openclaw-kubernetes] BOOTSTRAP.md removido (ritual de primeiro contato não se aplica a tarefas)\n");
-  }
 }
 
 function lines(text) { return (text ?? "").split("\n").map((l) => l.trim()).filter((l) => l && !/^#{1,6}(\s|$)/.test(l)); }
@@ -302,17 +272,26 @@ export function getConfigSchema() {
       ],
       hint: "Issue scoped evita misturar conversas entre tarefas (a memória do OpenClaw no disco é sempre compartilhada)." },
     { key: "timeoutSec", label: "Timeout seconds", type: "number", hint: "Padrão 900." },
-    { key: "soul", label: "SOUL.md — persona e tom", type: "textarea",
+    { key: "soul", label: "SOUL.md — persona e tom (gravado no pod ao salvar)", type: "textarea",
       hint: "Quem o agente é e como fala. Injetado em toda sessão. Vazio = mantém o SOUL.md atual do pod (o OpenClaw pode evoluí-lo)." },
-    { key: "agentsRules", label: "AGENTS.md — regras deste agente", type: "textarea",
+    { key: "agentsRules", label: "AGENTS.md — regras deste agente (gravadas no pod ao salvar)", type: "textarea",
       hint: "Como trabalhar: rotinas, fontes de dados, limites. Vai num bloco no fim do AGENTS.md; o resto do arquivo (regras de memória do OpenClaw) fica intacto." },
-    { key: "identity", label: "IDENTITY.md — nome e emoji", type: "textarea",
+    { key: "identity", label: "IDENTITY.md — nome e emoji (gravado no pod ao salvar)", type: "textarea",
       hint: "Linhas \"- Name: ...\", \"- Emoji: ...\", \"- Vibe: ...\". Vazio = mantém o arquivo atual." },
     { key: "userSeed", label: "USER.md inicial — perfil de quem o agente atende", type: "textarea",
       hint: "Gravado uma única vez; depois o próprio OpenClaw mantém. Limite do OpenClaw: 4.000 caracteres." },
     { key: "reportChanges", label: "Avisar mudanças na memória e nas skills", type: "select", default: "on",
       options: [{ value: "on", label: "Sim: log da execução + comentário na tarefa" }, { value: "off", label: "Não" }],
       hint: "Compara MEMORY.md, USER.md, notas diárias, SOUL/AGENTS/IDENTITY e as skills antes e depois de cada execução." },
+    { key: "egressMode", label: "Acesso à internet", type: "select", default: "open",
+      options: [
+        { value: "open", label: "Liberado: qualquer site HTTPS" },
+        { value: "allowlist", label: "Só a lista abaixo (+ Anthropic)" },
+        { value: "blocked", label: "Bloqueado (só Anthropic)" },
+      ],
+      hint: "Nos modos restritos o pod só sai por um proxy próprio que libera os hosts permitidos e registra as tentativas bloqueadas (aba OpenClaw → Rede). A Anthropic e o Paperclip ficam sempre liberados. Trocar o modo reinicia o pod." },
+    { key: "egressAllow", label: "Hosts permitidos (modo \"Só a lista\")", type: "textarea",
+      hint: "Um por linha: sheets.googleapis.com, *.exemplo.com (subdomínios), 192.168.1.50:8080, 10.0.0.0/24. Porta padrão 443. Só HTTPS. Vale na hora ao salvar." },
     { key: "instructions", label: "Instructions (prompt extra por execução)", type: "textarea",
       hint: "Enviado a cada execução. Prefira SOUL.md/AGENTS.md; use aqui só a ponte com o Paperclip." },
   ] };

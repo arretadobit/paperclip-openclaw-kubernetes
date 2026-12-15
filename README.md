@@ -144,6 +144,28 @@ run: a task-driven agent never completes it, and it would otherwise be injected 
 With **report changes** on (default), the adapter compares those files and the skills before and after each run and posts
 what OpenClaw added, removed or rewrote as a comment on the task.
 
+### Internet access (egress)
+
+Each agent has an **Internet access** setting in Harness/Runtime:
+
+| Mode | What the pod can reach |
+|---|---|
+| Open (default) | any public HTTPS host, plus DNS (previous behavior) |
+| Allowlist | Anthropic, Paperclip and the hosts listed in **Allowed hosts** |
+| Blocked | Anthropic and Paperclip only |
+
+In the restricted modes the agent pod has no route to the internet and no DNS. It reaches only its own egress proxy
+(a small StatefulSet `<agent>-egress` running on the OpenClaw image's Python) and the Paperclip API. OpenClaw's Node runtime
+is pointed at the proxy with `HTTPS_PROXY` and `NODE_USE_ENV_PROXY=1`. The proxy accepts HTTPS `CONNECT` to listed hosts
+and ports only; it does not decrypt traffic. Plain HTTP is refused. Every attempt is logged, and the **Rede** section of the
+OpenClaw tab shows the blocked ones.
+
+Allowed hosts, one per line: `sheets.googleapis.com`, `*.example.com` (subdomains), `192.168.1.50:8080`, `10.0.0.0/24`.
+The default port is 443. List changes apply immediately. Changing the mode restarts the pod, so a save during a run waits
+for the next run.
+
+Saving the agent in the dashboard also writes SOUL.md, IDENTITY.md and the AGENTS.md block to the running pod right away.
+
 ### The "OpenClaw" tab and history
 
 The plugin adds an **OpenClaw** tab to the agent page. It reads the pod live: SOUL.md and IDENTITY.md, AGENTS.md,
@@ -163,6 +185,7 @@ plugin settings. Turn it on for agents whose memory matters.
 - `index.js`: adapter.
 - `dist/manifest.js`, `dist/worker.js`: lifecycle plugin.
 - `dist/ui/index.js`: the OpenClaw tab (plain ESM, no build step).
+- `egress.js`, `egress-proxy.py`: per-agent egress proxy and network policies.
 - `oc-pod-files.js`: syncs, reads and versions the workspace files in the pod.
 - `k8s.js`: shared Kubernetes code (manifests, kubectl wrapper, device pairing).
 - `k8s/base.yaml`: namespace, ServiceAccount, Role/RoleBinding, ConfigMap.

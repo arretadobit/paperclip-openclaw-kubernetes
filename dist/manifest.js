@@ -1,12 +1,12 @@
 const manifest = {
   id: "arretadobit.openclaw-kubernetes",
   apiVersion: 1,
-  version: "0.2.0",
+  version: "0.3.0",
   displayName: "OpenClaw Kubernetes",
   description: "Cria, pausa, retoma e remove o pod OpenClaw persistente de cada agente OpenClaw Kubernetes · arretadobit.com",
   author: "arretadobit",
   categories: ["automation"],
-  capabilities: ["agents.read", "agents.lifecycle.manage", "secrets.read-ref", "ui.detailTab.register"],
+  capabilities: ["agents.read", "agents.lifecycle.manage", "secrets.read-ref", "ui.detailTab.register", "events.subscribe"],
   agentLifecycle: true,
   entrypoints: { worker: "./dist/worker.js", ui: "./dist/ui" },
   ui: {

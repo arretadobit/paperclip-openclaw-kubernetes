@@ -1,6 +1,6 @@
 {
   "name": "@arretadobit/paperclip-openclaw-kubernetes",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Run OpenClaw in Kubernetes, one persistent pod per Paperclip agent: adapter + lifecycle plugin.",
   "type": "module",
   "license": "MIT",
@@ -34,7 +34,9 @@
     "dist/",
     "k8s/",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "egress.js",
+    "egress-proxy.py"
   ],
   "engines": {
     "node": ">=20"

@@ -1,7 +1,7 @@
 // Arquivos do workspace do OpenClaw dentro do pod: sincronização com o dashboard, leitura (aba "OpenClaw"
 // e tela de Skills), histórico versionado em git (um commit por execução) e lista de skills.
 // Usado pelo adapter (index.js) e pelo plugin (dist/worker.js).
-import { podExec } from "./k8s.js";
+import { podExec, str } from "./k8s.js";
 
 export const OC_HOME = "/home/node/.openclaw";
 export const WORKSPACE = `${OC_HOME}/workspace`;
@@ -165,4 +165,41 @@ export async function snapshot(name) {
     }
   }
   return snap;
+}
+
+// ---- Campos do dashboard -> arquivos do workspace (adapter antes da execução e plugin ao salvar) ----
+function withNewline(text) { return text.endsWith("\n") ? text : `${text}\n`; }
+
+// Campos do dashboard -> arquivos do workspace. Campo vazio = não mexe no arquivo do pod.
+export async function syncFiles(name, config, log = async () => {}) {
+  const changed = [];
+  const soul = str(config.soul);
+  if (soul && (await podExec(name, WRITE_IF_CHANGED(FILES.soul), withNewline(soul))).includes("changed")) {
+    changed.push("SOUL.md"); await log("[openclaw-kubernetes] SOUL.md atualizado a partir do dashboard\n");
+  }
+  const identity = str(config.identity);
+  if (identity && (await podExec(name, WRITE_IF_CHANGED(FILES.identity), withNewline(identity))).includes("changed")) {
+    changed.push("IDENTITY.md"); await log("[openclaw-kubernetes] IDENTITY.md atualizado a partir do dashboard\n");
+  }
+  const rules = str(config.agentsRules);
+  const agents = await readFile(name, FILES.agents);
+  if (rules || agents.includes(BLOCK_BEGIN)) {
+    const next = withManagedBlock(agents, rules);
+    if (next && (await podExec(name, WRITE_IF_CHANGED(FILES.agents), next)).includes("changed")) {
+      changed.push("AGENTS.md"); await log(`[openclaw-kubernetes] AGENTS.md: bloco do Paperclip ${rules ? "atualizado" : "removido"}\n`);
+    }
+  }
+  const seed = str(config.userSeed);
+  if (seed) {
+    // Uma vez só: depois o próprio OpenClaw mantém o USER.md. A marca fica fora do histórico (.paperclip/).
+    const out = await podExec(name, `set -e; M='${WORKSPACE}/.paperclip/user-seeded'; if [ -f "$M" ]; then cat > /dev/null; exit 0; fi
+mkdir -p "$(dirname "$M")"; cat > '${FILES.user}.paperclip-tmp'; mv -f '${FILES.user}.paperclip-tmp' '${FILES.user}'; date -u > "$M"; echo seeded`, withNewline(seed));
+    if (out.includes("seeded")) { changed.push("USER.md inicial"); await log("[openclaw-kubernetes] USER.md inicial gravado (a partir de agora o OpenClaw mantém)\n"); }
+  }
+  // BOOTSTRAP.md é o ritual do primeiro contato (pergunta nome e avatar ao usuário). Num agente de tarefas
+  // ele nunca termina e é injetado em toda sessão: removemos (é o que o próprio ritual faz ao concluir).
+  if ((await podExec(name, `if [ -f '${BOOTSTRAP}' ]; then rm -f '${BOOTSTRAP}'; echo removed; fi`)).includes("removed")) {
+    changed.push("BOOTSTRAP.md removido"); await log("[openclaw-kubernetes] BOOTSTRAP.md removido (ritual de primeiro contato não se aplica a tarefas)\n");
+  }
+  return changed;
 }
