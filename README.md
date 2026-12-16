@@ -166,6 +166,14 @@ for the next run.
 
 Saving the agent in the dashboard also writes SOUL.md, IDENTITY.md and the AGENTS.md block to the running pod right away.
 
+### Secrets
+
+Secrets the plugin writes (the agent key and gateway token in `<agent>`) are applied with server-side apply and base64
+`data`. A client-side `kubectl apply` would keep a full copy of the object, values included, in the
+`kubectl.kubernetes.io/last-applied-configuration` annotation, visible in `kubectl describe`. The plugin removes that
+annotation from Secrets written by earlier versions when it updates them. To clean all of them at once:
+`kubectl -n openclaw-kubernetes annotate secret --all kubectl.kubernetes.io/last-applied-configuration-`.
+
 ### The "OpenClaw" tab and history
 
 The plugin adds an **OpenClaw** tab to the agent page. It reads the pod live: SOUL.md and IDENTITY.md, AGENTS.md,

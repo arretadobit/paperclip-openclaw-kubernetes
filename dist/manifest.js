@@ -1,7 +1,7 @@
 const manifest = {
   id: "arretadobit.openclaw-kubernetes",
   apiVersion: 1,
-  version: "0.3.0",
+  version: "0.3.1",
   displayName: "OpenClaw Kubernetes",
   description: "Cria, pausa, retoma e remove o pod OpenClaw persistente de cada agente OpenClaw Kubernetes · arretadobit.com",
   author: "arretadobit",

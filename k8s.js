@@ -62,6 +62,27 @@ export function kubectl(args, input) {
   });
 }
 
+const FIELD_MANAGER = "openclaw-kubernetes";
+// Secrets vão por server-side apply com "data" em base64: o apply comum guarda uma cópia do objeto inteiro
+// (valores incluídos) na anotação last-applied-configuration, que aparece em describe/get -o yaml.
+// O resto continua no apply comum. Também apaga cópias deixadas por versões anteriores.
+const LAST_APPLIED = "kubectl.kubernetes.io/last-applied-configuration";
+export async function applyObjects(obj) {
+  const items = obj?.kind === "List" ? obj.items : [obj];
+  const secrets = items.filter((i) => i.kind === "Secret"), rest = items.filter((i) => i.kind !== "Secret");
+  for (const s of secrets) {
+    const data = { ...(s.data ?? {}) };
+    for (const [k, v] of Object.entries(s.stringData ?? {})) data[k] = Buffer.from(String(v), "utf8").toString("base64");
+    const { stringData, ...clean } = s;
+    const annotations = { ...(clean.metadata?.annotations ?? {}) };
+    delete annotations[LAST_APPLIED];
+    await kubectl(["apply", "--server-side", "--force-conflicts", `--field-manager=${FIELD_MANAGER}`, "-f", "-"],
+      JSON.stringify({ ...clean, metadata: { ...clean.metadata, annotations }, data }));
+    await kubectl(["annotate", "secret", s.metadata.name, `${LAST_APPLIED}-`]).catch(() => {});
+  }
+  if (rest.length) await kubectl(["apply", "-f", "-"], JSON.stringify(obj?.kind === "List" ? { ...obj, items: rest } : rest[0]));
+}
+
 export function resourceName(agentId) {
   return `openclaw-${String(agentId).replace(/[^a-f0-9]/gi, "").toLowerCase().slice(0, 12)}`;
 }
@@ -190,8 +211,8 @@ export async function applyOpenClaw({ agentId, companyId, anthropicKey, model, e
   const { mode, rules } = effectiveRules(egress);
   const proxyIp = mode === "open" ? null
     : await ensureProxy({ name, labels: labelsFor(agentId, companyId), selector: selectorFor(agentId), rules });
-  await kubectl(["apply", "-f", "-"], JSON.stringify(manifests({
-    name, agentId, companyId, gatewayToken, devicePem, anthropicKey, model, replicas: 1, pc, mode, proxyIp })));
+  await applyObjects(manifests({
+    name, agentId, companyId, gatewayToken, devicePem, anthropicKey, model, replicas: 1, pc, mode, proxyIp }));
   if (mode === "open") {
     if (await envValue(name, "HTTPS_PROXY")) await unsetEnv(name, ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy", "NO_PROXY", "no_proxy", "NODE_USE_ENV_PROXY"]);
     await removeProxy(name);

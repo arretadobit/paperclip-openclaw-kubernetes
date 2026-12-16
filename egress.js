@@ -8,6 +8,7 @@
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { kubectl, IMAGE, str, PRIVATE_V4, paperclipUrl, envValue, setEnv, unsetEnv } from "./k8s.js";
+import { applyObjects } from "./k8s.js";
 
 export const PROXY_PORT = 3128;
 export const MODES = ["open", "allowlist", "blocked"];
@@ -129,7 +130,7 @@ function proxyManifests({ name, labels, selector, rules, replicas }) {
 
 // Cria/atualiza o proxy do agente e devolve o IP do Service (o pod do agente não tem DNS no modo restrito).
 export async function ensureProxy({ name, labels, selector, rules, replicas = 1 }) {
-  await kubectl(["apply", "-f", "-"], JSON.stringify(proxyManifests({ name, labels, selector, rules, replicas })));
+  await applyObjects(proxyManifests({ name, labels, selector, rules, replicas }));
   const ip = (await kubectl(["get", "service", proxyName(name), "-o", "jsonpath={.spec.clusterIP}"])).trim();
   if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) throw new Error(`proxy de saída sem IP (${ip})`);
   return ip;
